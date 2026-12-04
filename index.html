@@ -1352,7 +1352,7 @@ const notaImgCache = {};
 function getNotaImage(fid){
   if(!fid) return Promise.resolve(null);
   if(!notaImgCache[fid]){
-    notaImgCache[fid] = api('getNotaImage', {fileId:fid}).then(r=> (r && r.success) ? r : null).catch(()=>null);
+    notaImgCache[fid] = api('getNotaImage', {fileId:fid}).then(r=>{ if(!(r && r.success)) delete notaImgCache[fid]; return r || {success:false}; }).catch(e=>{ delete notaImgCache[fid]; return {success:false, error:String(e)}; });
   }
   return notaImgCache[fid];
 }
@@ -1369,7 +1369,8 @@ function loadNotaThumbs(root){
     }else if(r && r.isPdf){
       el.innerHTML = '<span class="nota-loading">File PDF - buka lewat link di bawah.</span>';
     }else{
-      el.innerHTML = '<span class="nota-loading">Pratinjau tidak tersedia - buka lewat link Google Drive.</span>';
+      const why = (r && r.error) ? ' (' + String(r.error).replace(/</g,'&lt;') + ')' : '';
+      el.innerHTML = '<span class="nota-loading">Pratinjau tidak tersedia' + why + ' - buka lewat link Google Drive.</span>';
     }
   });
 }
