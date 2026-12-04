@@ -726,13 +726,13 @@ hr.divider{border:none; border-top:1px solid var(--border); margin:22px 0;}
         <div class="field"><label>Metode Pembayaran</label>
           <select id="pf-metodebayar"><option value="">Pilih metode</option><option>Transfer</option><option>Cash</option></select>
         </div>
-        <div class="field"><label>Lampiran (Foto/Nota)</label><input id="pf-file" type="file"></div>
+        <div class="field"><label>Lampiran (Foto/Nota)</label><input id="pf-file" type="file" multiple accept="image/*,application/pdf"><div id="pf-file-info" style="font-size:12px;color:#64748b;margin-top:6px;">Maks. 5 file (foto/PDF). Foto dikompres otomatis.</div></div>
         <div class="field full"><label>Catatan</label><textarea id="pf-catatan" placeholder="Keterangan tambahan..."></textarea></div>
       </div>
     </div>
     <div class="modal-foot">
       <button class="btn btn-ghost" onclick="closeModal('modal-form')">Batal</button>
-      <button class="btn btn-primary" style="width:auto;" onclick="saveForm()">
+      <button class="btn btn-primary" style="width:auto;" id="btn-save-form" onclick="saveForm()">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
         Simpan Data
       </button>
@@ -904,8 +904,8 @@ async function apiRaw(action, payload){
       }
       return json;
     }catch(err){
-      toast('Gagal menghubungi server. Periksa URL Apps Script & koneksi internet.', 'error');
-      return {success:false, error:String(err)};
+      toast('Gagal menghubungi server. Jika baru upload nota: pastikan Apps Script sudah di-deploy ulang (New version) dan izin Drive sudah disetujui.', 'error');
+      return {success:false, error:'Gagal menghubungi server (' + (err && err.message ? err.message : err) + ')'};
     }
   }
 }
@@ -1218,6 +1218,7 @@ function openForm(){
   $('pf-kategori').value='Laptop'; $('pf-satuan').value='Unit'; $('pf-status').value='Draft';
   $('pf-jumlah').value=1; $('pf-harga').value=''; $('pf-total').value='';
   $('pf-tglajukan').value = new Date().toISOString().slice(0,10);
+  resetFileInput();
   openModal('modal-form');
 }
 function editItem(id){
@@ -1230,12 +1231,64 @@ function editItem(id){
   $('pf-divisi').value=p.divisi||''; $('pf-tglajukan').value=p.tglAjukan||''; $('pf-tglbutuh').value=p.tglButuh||'';
   $('pf-status').value=p.status; $('pf-tglbayar').value=p.tglBayar||''; $('pf-metodebayar').value=p.metodeBayar||''; $('pf-catatan').value=p.catatan||'';
   calcTotal();
+  resetFileInput(p);
   openModal('modal-form');
 }
 function calcTotal(){
   const jml = parseFloat($('pf-jumlah').value)||0;
   const harga = parseFloat($('pf-harga').value)||0;
   $('pf-total').value = rupiah(jml*harga);
+}
+
+/* ---------------- LAMPIRAN NOTA ---------------- */
+const MAX_UPLOAD_FILES = 5;
+function resetFileInput(p){
+  const inp = $('pf-file'); if(inp) inp.value = '';
+  const info = $('pf-file-info'); if(!info) return;
+  const ex = (p && Array.isArray(p.notaFiles)) ? p.notaFiles : [];
+  info.innerHTML = 'Maks. '+MAX_UPLOAD_FILES+' file (foto/PDF). Foto dikompres otomatis.' +
+    (ex.length ? '<br>Sudah terlampir: ' + ex.map(f=>'<a href="'+f.url+'" target="_blank" rel="noopener">'+f.name+'</a>').join(', ') + ' (file baru akan ditambahkan)' : '');
+}
+function readAsDataURL(file){
+  return new Promise((resolve,reject)=>{
+    const r = new FileReader();
+    r.onload = ()=>resolve(r.result);
+    r.onerror = ()=>reject(new Error('Gagal membaca file '+file.name));
+    r.readAsDataURL(file);
+  });
+}
+function loadImage(src){
+  return new Promise((resolve,reject)=>{
+    const img = new Image();
+    img.onload = ()=>resolve(img);
+    img.onerror = ()=>reject(new Error('Gambar tidak dapat dibuka'));
+    img.src = src;
+  });
+}
+/* Gambar dikecilkan (maks 1600px) & dijadikan JPEG supaya ringan dikirim ke Apps Script */
+async function fileToPayload(file){
+  const dataUrl = await readAsDataURL(file);
+  if(file.type === 'application/pdf'){
+    if(file.size > 4*1024*1024) throw new Error('PDF '+file.name+' lebih dari 4 MB.');
+    return { name:file.name, mime:'application/pdf', data:dataUrl.split(',')[1] };
+  }
+  if(!/^image\//.test(file.type)) throw new Error('Format '+file.name+' tidak didukung (gunakan foto atau PDF).');
+  try{
+    const img = await loadImage(dataUrl);
+    const MAX = 1600;
+    const scale = Math.min(1, MAX / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width*scale); c.height = Math.round(img.height*scale);
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0,0,c.width,c.height);
+    ctx.drawImage(img,0,0,c.width,c.height);
+    const out = c.toDataURL('image/jpeg', 0.8);
+    return { name:file.name.replace(/\.[^.]+$/,'')+'.jpg', mime:'image/jpeg', data:out.split(',')[1] };
+  }catch(e){
+    // Format yang tidak bisa didecode browser (mis. HEIC): kirim apa adanya jika kecil
+    if(file.size > 4*1024*1024) throw new Error('Foto '+file.name+' terlalu besar dan tidak bisa dikompres.');
+    return { name:file.name, mime:file.type, data:dataUrl.split(',')[1] };
+  }
 }
 async function saveForm(){
   const nama = $('pf-nama').value.trim();
@@ -1262,7 +1315,20 @@ async function saveForm(){
     metodeBayar: $('pf-metodebayar').value,
     catatan: $('pf-catatan').value,
   };
+  const btn = $('btn-save-form');
+  const oldBtn = btn ? btn.innerHTML : '';
+  const picked = Array.from($('pf-file').files || []);
+  if(picked.length > MAX_UPLOAD_FILES){ toast('Maksimal '+MAX_UPLOAD_FILES+' file per penyimpanan.', 'error'); return; }
+  if(btn){ btn.disabled = true; btn.textContent = picked.length ? 'Mengunggah...' : 'Menyimpan...'; }
+  try{
+    if(picked.length) payload.files = await Promise.all(picked.map(fileToPayload));
+  }catch(err){
+    if(btn){ btn.disabled = false; btn.innerHTML = oldBtn; }
+    toast(err.message || 'Gagal memproses file.', 'error');
+    return;
+  }
   const res = await api('savePengadaan', payload);
+  if(btn){ btn.disabled = false; btn.innerHTML = oldBtn; }
   if(res.success){
     toast('Data pengadaan berhasil disimpan.', 'success');
     closeModal('modal-form');
@@ -1299,6 +1365,7 @@ function viewItem(id){
       <div class="detail-item"><div class="dl">Tanggal Pembayaran</div><div class="dv">${p.tglBayar ? fmtDate(p.tglBayar) : '-'}</div></div>
       <div class="detail-item"><div class="dl">Metode Pembayaran</div><div class="dv">${p.metodeBayar||'-'}</div></div>
       <div class="detail-item full"><div class="dl">Catatan</div><div class="dv">${p.catatan||'-'}</div></div>
+      <div class="detail-item full"><div class="dl">Lampiran Nota</div><div class="dv">${(Array.isArray(p.notaFiles)&&p.notaFiles.length) ? p.notaFiles.map(f=>`<a href="${f.url}" target="_blank" rel="noopener">${f.name}</a>`).join('<br>') : '-'}</div></div>
     </div>`;
   openModal('modal-view');
 }
