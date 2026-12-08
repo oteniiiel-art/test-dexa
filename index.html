@@ -260,7 +260,9 @@ tbody tr:last-child td{border-bottom:none;}
 .empty-state p{margin:0; font-size:13px;}
 
 /* ---------- FILTER BAR ---------- */
-.filter-bar{display:grid; grid-template-columns:0.8fr 1.8fr 1fr auto; gap:12px; align-items:end; margin-bottom:18px;}
+.filter-bar{display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; align-items:end; margin-bottom:18px;}
+.filter-actions{display:flex; gap:8px; align-items:end; flex-wrap:wrap;}
+.filter-count{font-size:12.5px; color:var(--muted); margin:-6px 0 12px;}
 .filter-bar .field{margin:0;}
 .filter-bar label{font-size:11.5px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); font-weight:700; margin-bottom:6px;}
 .filter-bar input, .filter-bar select{padding:9px 12px; font-size:13.5px; border-radius:9px;}
@@ -575,22 +577,36 @@ hr.divider{border:none; border-top:1px solid var(--border); margin:22px 0;}
         <div class="card section-card">
           <div class="filter-bar">
             <div class="field"><label>Tahun</label>
-              <select id="f-year" onchange="renderTable()">
-                <option value="">Semua Tahun</option>
-              </select>
+              <select id="f-year" onchange="renderTable(true)"><option value="">Semua Tahun</option></select>
             </div>
-            <div class="field"><label>Pencarian</label><input type="text" id="f-search" placeholder="Cari nama perangkat / instansi / vendor..." oninput="renderTable()"></div>
+            <div class="field"><label>Rumah Sakit / Instansi</label>
+              <select id="f-instansi" onchange="renderTable(true)"><option value="">Semua</option></select>
+            </div>
             <div class="field"><label>Status</label>
-              <select id="f-status" onchange="renderTable()">
+              <select id="f-status" onchange="renderTable(true)">
                 <option value="">Semua</option>
                 <option>Draft</option><option>Diajukan</option><option>Disetujui</option><option>Dikembalikan</option><option>Alokasi</option><option>Selesai</option><option>Ditolak</option>
               </select>
             </div>
-            <button class="btn btn-outline btn-sm" onclick="resetFilter()">
+            <div class="field"><label>Divisi Pemohon</label>
+              <select id="f-divisi" onchange="renderTable(true)"><option value="">Semua</option></select>
+            </div>
+            <div class="field"><label>Vendor / Supplier</label>
+              <select id="f-vendor" onchange="renderTable(true)"><option value="">Semua</option></select>
+            </div>
+            <div class="field"><label>Pencarian</label><input type="text" id="f-search" placeholder="Cari nama perangkat / instansi / vendor..." oninput="renderTable(true)"></div>
+            <div class="filter-actions">
+              <button class="btn btn-outline btn-sm" onclick="resetFilter()">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
               Reset
             </button>
+              <button class="btn btn-sm" id="btn-export" style="background:#16a34a;color:#fff;border:0;" onclick="exportExcel()">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+                Download Excel
+              </button>
+            </div>
           </div>
+          <div class="filter-count" id="filter-count"></div>
 
           <div class="table-wrap"><table>
             <thead><tr>
@@ -1133,24 +1149,41 @@ function iconCheck(){return `<svg width="22" height="22" viewBox="0 0 24 24" fil
 
 /* ---------------- INPUT DATA TABLE ---------------- */
 let allPengadaan = [];
-async function renderTable(){
-  const res = await api('getPengadaan', {});
-  allPengadaan = res.data || [];
-  populateYearFilter(allPengadaan);
-  const year = $('f-year') ? $('f-year').value : '';
-  const q = ($('f-search') ? $('f-search').value : '').toLowerCase();
-  const st = $('f-status') ? $('f-status').value : '';
-
-  let rows = allPengadaan.filter(p=>{
+function getFilteredRows(){
+  const val = id => $(id) ? $(id).value : '';
+  const year = val('f-year'), st = val('f-status'), ins = val('f-instansi'), div = val('f-divisi'), ven = val('f-vendor');
+  const q = val('f-search').toLowerCase();
+  return allPengadaan.filter(p=>{
     if(year && String(p.tglAjukan||'').slice(0,4) !== year) return false;
     if(st && p.status !== st) return false;
+    if(ins && (p.instansi||'').trim() !== ins) return false;
+    if(div && (p.divisi||'').trim() !== div) return false;
+    if(ven && (p.vendor||'').trim() !== ven) return false;
     if(q && !((p.namaPerangkat||'').toLowerCase().includes(q) || (p.instansi||'').toLowerCase().includes(q) || (p.vendor||'').toLowerCase().includes(q))) return false;
     return true;
   }).sort((a,b)=> (b.tglAjukan||'').localeCompare(a.tglAjukan||''));
-
+}
+async function renderTable(useCache){
+  if(useCache !== true){
+    const res = await api('getPengadaan', {});
+    allPengadaan = res.data || [];
+    populateYearFilter(allPengadaan);
+    populateTextFilter('f-instansi', allPengadaan.map(p=>p.instansi));
+    populateTextFilter('f-divisi', allPengadaan.map(p=>p.divisi));
+    populateTextFilter('f-vendor', allPengadaan.map(p=>p.vendor));
+  }
+  const rows = getFilteredRows();
   $('table-body').innerHTML = rows.map(rowHtmlFull).join('');
   $('table-cards').innerHTML = rows.length ? rows.map(cardHtmlFull).join('') : '';
   $('table-empty').style.display = rows.length ? 'none' : 'block';
+  if($('filter-count')) $('filter-count').textContent = rows.length + ' dari ' + allPengadaan.length + ' data ditampilkan';
+}
+function populateTextFilter(id, values){
+  const sel = $(id); if(!sel) return;
+  const current = sel.value;
+  const list = [...new Set(values.map(v=>String(v||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'id'));
+  sel.innerHTML = '<option value="">Semua</option>' + list.map(v=>`<option value="${v.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')}">${v.replace(/&/g,'&amp;').replace(/</g,'&lt;')}</option>`).join('');
+  sel.value = list.includes(current) ? current : '';
 }
 function populateYearFilter(data){
   const sel = $('f-year');
@@ -1159,6 +1192,72 @@ function populateYearFilter(data){
   const years = [...new Set(data.map(p=>String(p.tglAjukan||'').slice(0,4)).filter(Boolean))].sort((a,b)=>b-a);
   sel.innerHTML = '<option value="">Semua Tahun</option>' + years.map(y=>`<option value="${y}">${y}</option>`).join('');
   sel.value = years.includes(current) ? current : '';
+}
+
+/* ---------------- EXPORT EXCEL ---------------- */
+function loadScriptOnce(src){
+  return new Promise((resolve,reject)=>{
+    if(window.XLSX) return resolve();
+    const sc = document.createElement('script');
+    sc.src = src; sc.onload = ()=>resolve(); sc.onerror = ()=>reject(new Error('Gagal memuat library Excel'));
+    document.head.appendChild(sc);
+  });
+}
+function isoToDate(v){
+  const m = String(v||'').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? new Date(Date.UTC(+m[1], +m[2]-1, +m[3])) : null;
+}
+async function exportExcel(){
+  const rows = getFilteredRows();
+  if(!rows.length){ toast('Tidak ada data untuk diunduh. Ubah filter terlebih dahulu.', 'error'); return; }
+  const btn = $('btn-export'); const oldHtml = btn.innerHTML;
+  btn.disabled = true; btn.textContent = 'Menyiapkan...';
+  const headers = ['No','ID Pengadaan','Rumah Sakit / Instansi','Nama Perangkat','Kategori','Merk / Model','Jumlah','Satuan','Harga Satuan (Rp)','Total (Rp)','Vendor / Supplier','No. PO / Invoice','Divisi Pemohon','Tanggal Pengajuan','Tanggal Dibutuhkan','Tanggal Pembayaran','Status','Metode Pembayaran','Catatan','Lampiran Nota (Link Drive)'];
+  const body = rows.map((p,i)=>[
+    i+1, p.kode||'', p.instansi||'', p.namaPerangkat||'', p.kategori||'', p.merk||'',
+    Number(p.jumlah)||0, p.satuan||'', Number(p.hargaSatuan)||0, Number(p.total)||((Number(p.jumlah)||0)*(Number(p.hargaSatuan)||0)),
+    p.vendor||'', p.noPO||'', p.divisi||'',
+    isoToDate(p.tglAjukan), isoToDate(p.tglButuh), isoToDate(p.tglBayar),
+    p.status||'', p.metodeBayar||'', p.catatan||'',
+    (Array.isArray(p.notaFiles)?p.notaFiles:[]).map(f=>f.url).join('\n')
+  ]);
+  const grandTotal = body.reduce((a,r)=>a+(r[9]||0),0);
+  const stamp = new Date().toISOString().slice(0,10);
+  const filterDesc = [['Tahun','f-year'],['Instansi','f-instansi'],['Status','f-status'],['Divisi','f-divisi'],['Vendor','f-vendor']]
+    .filter(([,id])=>$(id) && $(id).value).map(([l,id])=>l+': '+$(id).value).join(' | ') || 'Semua data';
+  try{
+    await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+    const aoa = [['LAPORAN PENGADAAN PERANGKAT IT'], ['Filter: '+filterDesc], ['Diunduh: '+stamp], [], headers, ...body, [], ['','','','','','','','','TOTAL', grandTotal]];
+    const ws = XLSX.utils.aoa_to_sheet(aoa, {cellDates:true});
+    const hdrRow = 4, first = 5, last = first + body.length - 1;
+    for(let r=first; r<=last; r++){
+      [8,9].forEach(c=>{ const a=XLSX.utils.encode_cell({r,c}); if(ws[a]) ws[a].z='#,##0'; });
+      [13,14,15].forEach(c=>{ const a=XLSX.utils.encode_cell({r,c}); if(ws[a] && ws[a].v instanceof Date) ws[a].z='dd/mm/yyyy'; });
+    }
+    const ta = XLSX.utils.encode_cell({r:last+2,c:9}); if(ws[ta]) ws[ta].z='#,##0';
+    ws['!cols'] = [5,22,28,26,12,18,8,8,16,16,26,16,20,14,14,14,12,16,30,40].map(w=>({wch:w}));
+    ws['!autofilter'] = { ref: XLSX.utils.encode_range({s:{r:hdrRow,c:0}, e:{r:last,c:headers.length-1}}) };
+    ws['!freeze'] = { xSplit:0, ySplit:hdrRow+1 };
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Laporan Pengadaan');
+    XLSX.writeFile(wb, 'Laporan_Pengadaan_IT_'+stamp+'.xlsx');
+    toast('Excel berhasil diunduh ('+rows.length+' data).', 'success');
+  }catch(err){
+    // Cadangan: tanpa library, simpan sebagai .xls (tabel HTML) yang tetap bisa dibuka di Excel
+    try{
+      const esc = v => String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+      const fd = d => d ? d.toISOString().slice(0,10).split('-').reverse().join('/') : '';
+      const html = '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="UTF-8"></head><body><table border="1"><tr>'+
+        headers.map(h=>'<th style="background:#1e2a5e;color:#fff;">'+esc(h)+'</th>').join('')+'</tr>'+
+        body.map(r=>'<tr>'+r.map(v=>'<td>'+esc(v instanceof Date ? fd(v) : v)+'</td>').join('')+'</tr>').join('')+'</table></body></html>';
+      const blob = new Blob(['\ufeff'+html], {type:'application/vnd.ms-excel;charset=utf-8'});
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'Laporan_Pengadaan_IT_'+stamp+'.xls';
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 2000);
+      toast('Excel diunduh dalam format .xls ('+rows.length+' data).', 'success');
+    }catch(e2){ toast('Gagal membuat file Excel: '+(e2.message||e2), 'error'); }
+  }finally{
+    btn.disabled = false; btn.innerHTML = oldHtml;
+  }
 }
 function cardHtmlFull(p){
   return `<div class="data-card">
@@ -1180,8 +1279,8 @@ function cardHtmlFull(p){
   </div>`;
 }
 function resetFilter(){
-  $('f-year').value=''; $('f-search').value=''; $('f-status').value='';
-  renderTable();
+  ['f-year','f-search','f-status','f-instansi','f-divisi','f-vendor'].forEach(id=>{ if($(id)) $(id).value=''; });
+  renderTable(true);
 }
 function rowHtml(p){
   return `<tr>
