@@ -604,6 +604,10 @@ hr.divider{border:none; border-top:1px solid var(--border); margin:22px 0;}
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
                 Download Excel
               </button>
+              <button class="btn btn-sm" id="btn-export-pdf" style="background:#dc2626;color:#fff;border:0;" onclick="exportPDF()">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+                Download PDF
+              </button>
             </div>
           </div>
           <div class="filter-count" id="filter-count"></div>
@@ -1192,6 +1196,80 @@ function populateYearFilter(data){
   const years = [...new Set(data.map(p=>String(p.tglAjukan||'').slice(0,4)).filter(Boolean))].sort((a,b)=>b-a);
   sel.innerHTML = '<option value="">Semua Tahun</option>' + years.map(y=>`<option value="${y}">${y}</option>`).join('');
   sel.value = years.includes(current) ? current : '';
+}
+
+
+/* ---------------- EXPORT PDF ---------------- */
+function activeFilterDesc(){
+  return [['Tahun','f-year'],['Instansi','f-instansi'],['Status','f-status'],['Divisi','f-divisi'],['Vendor','f-vendor']]
+    .filter(([,id])=>$(id) && $(id).value).map(([l,id])=>l+': '+$(id).value).join(' | ') || 'Semua data';
+}
+async function exportPDF(){
+  const rows = getFilteredRows();
+  if(!rows.length){ toast('Tidak ada data untuk diunduh. Ubah filter terlebih dahulu.', 'error'); return; }
+  const btn = $('btn-export-pdf'); const oldHtml = btn.innerHTML;
+  btn.disabled = true; btn.textContent = 'Menyiapkan...';
+  const rp = n => 'Rp ' + (Number(n)||0).toLocaleString('id-ID');
+  const tot = p => Number(p.total) || ((Number(p.jumlah)||0)*(Number(p.hargaSatuan)||0));
+  const grand = rows.reduce((a,p)=>a+tot(p),0);
+  const stamp = new Date().toISOString().slice(0,10);
+  const head = ['No','ID Pengadaan','Instansi','Perangkat','Kategori','Jml','Harga Satuan','Total','Vendor','Divisi','Tgl Ajuan','Tgl Bayar','Status'];
+  const body = rows.map((p,i)=>[
+    i+1, p.kode||'', p.instansi||'-', p.namaPerangkat||'', p.kategori||'', (p.jumlah||0)+' '+(p.satuan||''),
+    rp(p.hargaSatuan), rp(tot(p)), p.vendor||'-', p.divisi||'-',
+    p.tglAjukan ? fmtDate(p.tglAjukan) : '-', p.tglBayar ? fmtDate(p.tglBayar) : '-', p.status||''
+  ]);
+  try{
+    await loadScriptOnce2('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', ()=>window.jspdf);
+    await loadScriptOnce2('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js', ()=>window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API && window.jspdf.jsPDF.API.autoTable);
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ orientation:'landscape', unit:'pt', format:'a4' });
+    const W = doc.internal.pageSize.getWidth();
+    doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.setTextColor(30,42,94);
+    doc.text('LAPORAN PENGADAAN PERANGKAT IT', 40, 40);
+    doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(90);
+    doc.text('Filter: ' + activeFilterDesc(), 40, 57);
+    doc.text('Diunduh: ' + stamp + '   |   Jumlah data: ' + rows.length, 40, 70);
+    doc.autoTable({
+      head: [head], body, startY: 82,
+      foot: [[{content:'TOTAL', colSpan:7, styles:{halign:'right'}}, {content: rp(grand), styles:{halign:'right'}}, {content:'', colSpan:5}]],
+      styles: { fontSize: 7.5, cellPadding: 3, overflow: 'linebreak', valign: 'middle' },
+      headStyles: { fillColor: [30,42,94], textColor: 255, fontStyle: 'bold' },
+      footStyles: { fillColor: [241,245,249], textColor: [30,42,94], fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [248,250,252] },
+      columnStyles: { 0:{cellWidth:22,halign:'center'}, 1:{cellWidth:78}, 5:{cellWidth:38}, 6:{halign:'right',cellWidth:62}, 7:{halign:'right',cellWidth:66}, 10:{cellWidth:52}, 11:{cellWidth:52}, 12:{cellWidth:44} },
+      margin: { left: 40, right: 40, bottom: 40 },
+      didDrawPage: () => {
+        const n = doc.internal.getNumberOfPages();
+        doc.setFontSize(8); doc.setTextColor(120);
+        doc.text('Halaman ' + doc.internal.getCurrentPageInfo().pageNumber, W - 40, doc.internal.pageSize.getHeight() - 20, {align:'right'});
+      }
+    });
+    doc.save('Laporan_Pengadaan_IT_'+stamp+'.pdf');
+    toast('PDF berhasil diunduh ('+rows.length+' data).', 'success');
+  }catch(err){
+    // Cadangan: buka jendela cetak, lalu pilih "Simpan sebagai PDF"
+    const esc = v => String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    const w = window.open('', '_blank');
+    if(!w){ toast('Gagal membuat PDF. Izinkan pop-up lalu coba lagi.', 'error'); }
+    else{
+      w.document.write('<html><head><title>Laporan Pengadaan IT</title><style>@page{size:A4 landscape;margin:12mm}body{font-family:Arial,sans-serif;font-size:10px}h2{color:#1e2a5e;margin:0 0 4px}table{border-collapse:collapse;width:100%;margin-top:10px}th{background:#1e2a5e;color:#fff;text-align:left}th,td{border:1px solid #cbd5e1;padding:4px}tr:nth-child(even) td{background:#f8fafc}</style></head><body><h2>LAPORAN PENGADAAN PERANGKAT IT</h2><div>Filter: '+esc(activeFilterDesc())+' | Diunduh: '+stamp+'</div><table><tr>'+
+        head.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr>'+body.map(r=>'<tr>'+r.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+
+        '<tr><td colspan="7" style="text-align:right"><b>TOTAL</b></td><td><b>'+esc(rp(grand))+'</b></td><td colspan="5"></td></tr></table></body></html>');
+      w.document.close(); setTimeout(()=>w.print(), 400);
+      toast('Library PDF tidak dapat dimuat. Pilih "Simpan sebagai PDF" pada jendela cetak.', 'error');
+    }
+  }finally{
+    btn.disabled = false; btn.innerHTML = oldHtml;
+  }
+}
+function loadScriptOnce2(src, isReady){
+  return new Promise((resolve,reject)=>{
+    if(isReady()) return resolve();
+    const sc = document.createElement('script');
+    sc.src = src; sc.onload = ()=>resolve(); sc.onerror = ()=>reject(new Error('Gagal memuat '+src));
+    document.head.appendChild(sc);
+  });
 }
 
 /* ---------------- EXPORT EXCEL ---------------- */
